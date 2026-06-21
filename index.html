@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kanban Board</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --col: #1e293b;
+      --col-head: #273449;
+      --card: #334155;
+      --card-hover: #3d4a61;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --danger: #f87171;
+      --radius: 12px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(1200px 600px at 70% -10%, #1e3a5f 0%, var(--bg) 55%);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 24px;
+    }
+    header { max-width: 1100px; margin: 0 auto 18px; display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+    h1 { font-size: 1.6rem; margin: 0; }
+    .sub { color: var(--muted); margin: 0; font-size: .95rem; }
+    .toolbar { margin-left: auto; display: flex; gap: 8px; }
+    button {
+      border: none; border-radius: 10px; cursor: pointer;
+      font-size: .9rem; font-weight: 600; padding: 8px 12px;
+      background: var(--accent); color: #06283d;
+      transition: transform .05s ease, background .2s, opacity .2s;
+    }
+    button:hover { background: #7dd3fc; }
+    button:active { transform: scale(.97); }
+    button.ghost { background: var(--col-head); color: var(--text); }
+    button.ghost:hover { background: #3a4a63; }
+
+    .board {
+      max-width: 1100px; margin: 0 auto;
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 16px; align-items: start;
+    }
+    .column {
+      background: var(--col); border-radius: var(--radius);
+      border: 1px solid #25344b; display: flex; flex-direction: column;
+      min-height: 120px;
+    }
+    .column.drag-over { outline: 2px dashed var(--accent); outline-offset: -4px; }
+    .col-head {
+      display: flex; align-items: center; gap: 8px;
+      padding: 12px 14px; border-bottom: 1px solid #25344b;
+      background: var(--col-head); border-radius: var(--radius) var(--radius) 0 0;
+    }
+    .col-title { font-weight: 700; font-size: .95rem; }
+    .col-title[contenteditable="true"] { outline: 1px solid var(--accent); border-radius: 4px; padding: 0 4px; }
+    .count {
+      background: #0f1d33; color: var(--muted); font-size: .75rem;
+      padding: 2px 8px; border-radius: 999px; min-width: 24px; text-align: center;
+    }
+    .col-del { margin-left: auto; background: transparent; color: var(--muted); padding: 2px 6px; }
+    .col-del:hover { background: transparent; color: var(--danger); }
+
+    .cards { padding: 10px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
+    .card {
+      background: var(--card); border: 1px solid #3f4c63; border-radius: 10px;
+      padding: 10px 12px; font-size: .9rem; cursor: grab;
+      display: flex; align-items: flex-start; gap: 8px; word-break: break-word;
+    }
+    .card:hover { background: var(--card-hover); }
+    .card.dragging { opacity: .4; }
+    .card .txt { flex: 1; white-space: pre-wrap; }
+    .card .txt[contenteditable="true"] { outline: 1px solid var(--accent); border-radius: 4px; padding: 2px 4px; cursor: text; }
+    .card .x { color: var(--muted); cursor: pointer; font-weight: 700; line-height: 1; }
+    .card .x:hover { color: var(--danger); }
+
+    .add-card {
+      margin: 0 10px 10px; background: transparent; color: var(--muted);
+      border: 1px dashed #3f4c63; width: calc(100% - 20px); text-align: left;
+    }
+    .add-card:hover { background: #1a2740; color: var(--text); }
+
+    footer { max-width: 1100px; margin: 26px auto 0; color: var(--muted); font-size: .8rem; text-align: center; }
+    a { color: #818cf8; }
+    .empty-hint { color: var(--muted); font-size: .8rem; text-align: center; padding: 8px 0 4px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>🗂️ Kanban Board</h1>
+      <p class="sub">Drag cards between columns. Everything is saved in your browser.</p>
+    </div>
+    <div class="toolbar">
+      <button id="add-col" class="ghost">+ Column</button>
+      <button id="reset" class="ghost">Reset</button>
+    </div>
+  </header>
+
+  <main>
+    <div id="board" class="board"></div>
+  </main>
+
+  <footer>
+    No backend · data persists via <code>localStorage</code> · Tool 5 of 30 by
+    <a href="https://github.com/w1kicartel" target="_blank" rel="noopener">@w1kicartel</a>
+  </footer>
+
+  <script>
+  "use strict";
+
+  /* -------------------------------------------------------------------------
+   * Kanban Board
+   * A dependency-free drag-and-drop task board. Demonstrates:
+   *   - the native HTML5 Drag-and-Drop API (dragstart / dragover / drop)
+   *   - a normalised state model (columns -> cards) updated by PURE functions
+   *   - inline editing with contenteditable
+   *   - state persistence via localStorage
+   *   - safe DOM rendering (textContent, never innerHTML for user input)
+   *
+   * The pure state functions are grouped in `boardOps` and exposed on
+   * `window.__board` so they can be unit-tested headlessly (see board.test.js).
+   * ---------------------------------------------------------------------- */
+
+  const STORAGE_KEY = "kanban-board.state.v1";
+
+  // --- Pure state operations (no DOM, fully unit-testable) -----------------
+  const boardOps = {
+    /** A fresh default board. */
+    seed() {
+      return {
+        nextId: 1,
+        columns: [
+          { id: "todo", title: "To Do", cards: [] },
+          { id: "doing", title: "In Progress", cards: [] },
+          { id: "done", title: "Done", cards: [] },
+        ],
+      };
+    },
+
+    /** Add a card (with given text) to a column. Returns a NEW state. */
+    addCard(state, colId, text) {
+      const id = "c" + state.nextId;
+      const columns = state.columns.map((col) =>
+        col.id === colId
+          ? { ...col, cards: [...col.cards, { id, text: text.trim() }] }
+          : col
+      );
+      return { ...state, nextId: state.nextId + 1, columns };
+    },
+
+    /** Edit a card's text anywhere on the board. */
+    editCard(state, cardId, text) {
+      const columns = state.columns.map((col) => ({
+        ...col,
+        cards: col.cards.map((c) => (c.id === cardId ? { ...c, text: text.trim() } : c)),
+      }));
+      return { ...state, columns };
+    },
+
+    /** Delete a card anywhere on the board. */
+    deleteCard(state, cardId) {
+      const columns = state.columns.map((col) => ({
+        ...col,
+        cards: col.cards.filter((c) => c.id !== cardId),
+      }));
+      return { ...state, columns };
+    },
+
+    /**
+     * Move a card to `toColId`, inserting it at index `toIndex`
+     * (clamped). Works for both cross-column moves and in-column reorders.
+     */
+    moveCard(state, cardId, toColId, toIndex) {
+      let moving = null;
+      // Remove the card from wherever it is.
+      const stripped = state.columns.map((col) => {
+        const found = col.cards.find((c) => c.id === cardId);
+        if (found) moving = found;
+        return { ...col, cards: col.cards.filter((c) => c.id !== cardId) };
+      });
+      if (!moving) return state; // unknown id -> no-op
+      const columns = stripped.map((col) => {
+        if (col.id !== toColId) return col;
+        const cards = [...col.cards];
+        const idx = Math.max(0, Math.min(toIndex, cards.length));
+        cards.splice(idx, 0, moving);
+        return { ...col, cards };
+      });
+      return { ...state, columns };
+    },
+
+    /** Append a new empty column. */
+    addColumn(state, title) {
+      const id = "col" + state.nextId;
+      return {
+        ...state,
+        nextId: state.nextId + 1,
+        columns: [...state.columns, { id, title: title || "New Column", cards: [] }],
+      };
+    },
+
+    /** Rename a column. */
+    renameColumn(state, colId, title) {
+      return {
+        ...state,
+        columns: state.columns.map((c) => (c.id === colId ? { ...c, title: title.trim() || c.title } : c)),
+      };
+    },
+
+    /** Remove a column (and its cards). */
+    deleteColumn(state, colId) {
+      return { ...state, columns: state.columns.filter((c) => c.id !== colId) };
+    },
+  };
+
+  // Expose for tests (and tinkerers).
+  if (typeof window !== "undefined") window.__board = boardOps;
+  if (typeof module !== "undefined" && module.exports) module.exports = boardOps;
+
+  /* ===== Everything below is the DOM / browser layer ====================== */
+  if (typeof document !== "undefined") {
+    const boardEl = document.getElementById("board");
+
+    // --- Persistence ---
+    let state = load() || boardOps.seed();
+
+    function load() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        return raw ? JSON.parse(raw) : null;
+      } catch { return null; }
+    }
+    function persist() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    }
+    function update(next) {     // single choke-point: set state, save, redraw
+      state = next;
+      persist();
+      render();
+    }
+
+    // --- Drag state (which card is in flight) ---
+    let dragCardId = null;
+
+    // --- Render ---
+    function render() {
+      boardEl.innerHTML = "";
+      state.columns.forEach((col) => boardEl.appendChild(renderColumn(col)));
+    }
+
+    function renderColumn(col) {
+      const colEl = document.createElement("div");
+      colEl.className = "column";
+      colEl.dataset.colId = col.id;
+
+      // Header: title (editable) + count + delete
+      const head = document.createElement("div");
+      head.className = "col-head";
+
+      const title = document.createElement("span");
+      title.className = "col-title";
+      title.textContent = col.title;
+      title.title = "Double-click to rename";
+      title.addEventListener("dblclick", () => makeEditable(title, (val) =>
+        update(boardOps.renameColumn(state, col.id, val))
+      ));
+
+      const count = document.createElement("span");
+      count.className = "count";
+      count.textContent = col.cards.length;
+
+      const del = document.createElement("button");
+      del.className = "col-del";
+      del.textContent = "✕";
+      del.title = "Delete column";
+      del.addEventListener("click", () => {
+        if (confirm(`Delete column "${col.title}" and its ${col.cards.length} card(s)?`))
+          update(boardOps.deleteColumn(state, col.id));
+      });
+
+      head.append(title, count, del);
+
+      // Card list (drop target)
+      const list = document.createElement("div");
+      list.className = "cards";
+      col.cards.forEach((card) => list.appendChild(renderCard(card)));
+      if (col.cards.length === 0) {
+        const hint = document.createElement("div");
+        hint.className = "empty-hint";
+        hint.textContent = "Drop cards here";
+        list.appendChild(hint);
+      }
+
+      // Drop handling: figure out the insertion index from cursor position.
+      colEl.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        colEl.classList.add("drag-over");
+      });
+      colEl.addEventListener("dragleave", (e) => {
+        if (!colEl.contains(e.relatedTarget)) colEl.classList.remove("drag-over");
+      });
+      colEl.addEventListener("drop", (e) => {
+        e.preventDefault();
+        colEl.classList.remove("drag-over");
+        if (!dragCardId) return;
+        const index = dropIndex(list, e.clientY);
+        update(boardOps.moveCard(state, dragCardId, col.id, index));
+        dragCardId = null;
+      });
+
+      // Add-card button
+      const add = document.createElement("button");
+      add.className = "add-card";
+      add.textContent = "+ Add a card";
+      add.addEventListener("click", () => {
+        const text = prompt("Card text:");
+        if (text && text.trim()) update(boardOps.addCard(state, col.id, text));
+      });
+
+      colEl.append(head, list, add);
+      return colEl;
+    }
+
+    function renderCard(card) {
+      const el = document.createElement("div");
+      el.className = "card";
+      el.draggable = true;
+      el.dataset.cardId = card.id;
+
+      const txt = document.createElement("span");
+      txt.className = "txt";
+      txt.textContent = card.text;           // safe: no HTML injection
+      txt.title = "Double-click to edit";
+      txt.addEventListener("dblclick", () => makeEditable(txt, (val) =>
+        update(boardOps.editCard(state, card.id, val))
+      ));
+
+      const x = document.createElement("span");
+      x.className = "x";
+      x.textContent = "✕";
+      x.title = "Delete card";
+      x.addEventListener("click", () => update(boardOps.deleteCard(state, card.id)));
+
+      el.addEventListener("dragstart", () => {
+        dragCardId = card.id;
+        el.classList.add("dragging");
+      });
+      el.addEventListener("dragend", () => el.classList.remove("dragging"));
+
+      el.append(txt, x);
+      return el;
+    }
+
+    /** Compute insertion index inside a list based on the cursor Y position. */
+    function dropIndex(listEl, y) {
+      const cards = [...listEl.querySelectorAll(".card:not(.dragging)")];
+      for (let i = 0; i < cards.length; i++) {
+        const box = cards[i].getBoundingClientRect();
+        if (y < box.top + box.height / 2) return i;
+      }
+      return cards.length;
+    }
+
+    /** Turn an element into a temporary inline editor; commit on blur/Enter. */
+    function makeEditable(el, commit) {
+      el.contentEditable = "true";
+      el.focus();
+      // Select all current text.
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+
+      const finish = () => {
+        el.contentEditable = "false";
+        el.removeEventListener("blur", finish);
+        el.removeEventListener("keydown", onKey);
+        commit(el.textContent);
+      };
+      const onKey = (e) => {
+        if (e.key === "Enter") { e.preventDefault(); el.blur(); }
+        if (e.key === "Escape") { el.textContent = el.dataset.orig || el.textContent; el.blur(); }
+      };
+      el.addEventListener("blur", finish);
+      el.addEventListener("keydown", onKey);
+    }
+
+    // --- Toolbar ---
+    document.getElementById("add-col").addEventListener("click", () => {
+      const title = prompt("Column name:", "New Column");
+      if (title !== null) update(boardOps.addColumn(state, title));
+    });
+    document.getElementById("reset").addEventListener("click", () => {
+      if (confirm("Reset the board to its default state?")) update(boardOps.seed());
+    });
+
+    // --- First paint ---
+    render();
+  }
+  </script>
+</body>
+</html>

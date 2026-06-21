@@ -1,0 +1,12 @@
+{
+  "name": "kanban-board-5-of-30",
+  "version": "1.0.0",
+  "description": "Dependency-free drag-and-drop Kanban board. Tool 5 of 30.",
+  "scripts": {
+    "test": "node board.test.js"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "jsdom": "^24.1.3"
+  }
+}
